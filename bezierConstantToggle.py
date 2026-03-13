@@ -1,10 +1,10 @@
 bl_info = {
     "name": "Toggle Interpolation (Bezier/Constant)",
     "author": "Matejlipton",
-    "version": (1, 1),
+    "version": (1, 2),
     "blender": (3, 0, 0),
     "location": "Animation > Keybind",
-    "description": "Toggles selected keyframes between Bezier and Constant",
+    "description": "Toggles selected keyframes between Bezier and Constant directly via data",
     "category": "Animation",
 }
 
@@ -16,25 +16,45 @@ class ACTION_OT_toggle_interpolation(bpy.types.Operator):
     bl_label = "Toggle Interpolation"
     bl_options = {'REGISTER', 'UNDO'}
 
+    @classmethod
+    def poll(cls, context):
+        # This ensures the script only runs if there are actually editable animation curves
+        return getattr(context, "selected_editable_fcurves", None) is not None
+
     def execute(self, context):
-        # We try to find the active f-curve to 'read' the current state
-        active_fcurve = getattr(context, "active_editable_fcurve", None)
+        fcurves = context.selected_editable_fcurves
+        if not fcurves:
+            return {'CANCELLED'}
+
+        # 1. Look at the first selected keyframe to decide the toggle direction
+        target_mode = 'BEZIER' 
+        found_selected_key = False
         
-        # Default behavior if we can't find a curve or it's not Bezier
-        target_mode = 'BEZIER'
-        
-        if active_fcurve and active_fcurve.keyframe_points:
-            # Check the first keyframe of the active curve
-            current_type = active_fcurve.keyframe_points[0].interpolation
-            if current_type == 'BEZIER':
-                target_mode = 'CONSTANT'
-        
-        # Apply the toggle to ALL selected keyframes across all curves
-        try:
-            bpy.ops.action.interpolation_type(type=target_mode)
-        except Exception as e:
-            self.report({'WARNING'}, f"Could not set interpolation: {e}")
-            
+        for fcurve in fcurves:
+            for kp in fcurve.keyframe_points:
+                if kp.select_control_point:
+                    if kp.interpolation == 'BEZIER':
+                        target_mode = 'CONSTANT'
+                    found_selected_key = True
+                    break
+            if found_selected_key:
+                break
+                
+        if not found_selected_key:
+            self.report({'WARNING'}, "No keyframes selected")
+            return {'CANCELLED'}
+
+        # 2. Apply the new interpolation directly to the data of all selected keys
+        for fcurve in fcurves:
+            for kp in fcurve.keyframe_points:
+                if kp.select_control_point:
+                    kp.interpolation = target_mode
+                    
+        # 3. Force the animation windows to refresh so you see the change instantly
+        for area in context.screen.areas:
+            if area.type in ('GRAPH_EDITOR', 'DOPESHEET_EDITOR'):
+                area.tag_redraw()
+
         return {'FINISHED'}
 
 def register():
